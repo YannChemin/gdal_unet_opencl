@@ -1,0 +1,175 @@
+Read the code in $HOME/dev/gdal-unet
+
+The text below, it explains the effort.
+
+
+GeoSpatial ML
+Running a U-Net Inside the GDAL CLI (Because Why Not)
+gdal
+unet
+inference
+semantic-segmentation
+cursed
+An unserious experiment for the GDAL-loving, Python-skeptical geospatial developer. We run a pretrained U-Net end-to-end through GDAL-style CLI tools and a bash script. It is a terrible way to actually deploy a model, but a surprisingly good way to turn a neural network’s intermediate activations into georeferenced rasters you can inspect on a map.
+Authors
+
+Isaac Corley
+
+Caleb Robinson
+Published
+
+June 10, 2026
+
+    Disclaimer: nobody should deploy a neural network this way. This post is for the geospatial developer who has, at some point, said the words “I just want a single static binary”, “Python is not a real deployment target”, or “why isn’t this a GDAL subcommand?” out loud. If that’s not you, this is going to read like pure insanity. It kind of was.
+
+Why would anyone want this
+
+There is a specific kind of geospatial developer — you’ve met them — who believes the following things, in roughly this order:
+
+    Python is, at best, a scripting language that someone unfortunately attached a GIS to.
+    A “deployment” is one binary, copied once, run forever.
+    If you cannot do it in bash, it does not need to be done.
+    Every tool should be a subcommand of GDAL. The tools that aren’t subcommands of GDAL yet are simply on a roadmap to becoming subcommands of GDAL.
+    The correct file format for almost everything is GeoTIFF.
+
+This person is increasingly correct, in the same way a stopped clock is increasingly correct about the time of day. The modern ML inference stack — Docker image, pip lockfile, CUDA wheels, a checkpoint, a 200-line Python script that mostly handles I/O — is genuinely silly. We are using ~6 GB of dependencies to do convolutions on a raster, and the raster library underneath the whole thing is libgdal, which has been doing convolutions on rasters for decades without anyone asking.
+
+So this post is for them. The premise: take a pretrained PyTorch segmentation model, throw away Python at deploy time, and serve it with nothing but the GDAL command line and a shell script. No import torch. No conda environment. No container. Just GeoTIFFs going in, GeoTIFFs coming out, and bash in the middle holding it all together with the structural integrity of a folding chair.
+
+What follows is three attempts at this, in order from “extremely stupid” to “still kind of stupid but actually fast”:
+
+    Attempt 1: just use gdal for everything. It works. It is also 6,500× slower than PyTorch.
+    Attempt 2: chain everything through VRTs. Marginally less stupid. We will draw a diagram about it. The diagram will not help.
+    Attempt 3: write one (1) small new tool, gdal-conv2d. Kind of sort of like llama.cpp, but using libgdal for I/O, and actually pretty fast!
+
+BUT, having a tool that runs a network layer-by-layer and writes GeoTIFFs lets us get the intermediate representations from a network as GeoTIFF. Despite the silliness, this lets us easily visualize these representations all together on a map, which is pretty neat.
+
+If you are now thinking “this is going to spend a whole blog post comparing wall times against PyTorch on a CPU, isn’t it” — yes, PyTorch is going to win every round, and we are going to keep going anyway. That is the entire spirit of the exercise.
+Setup
+
+We use isaaccorley/chesapeakersc: smp.Unet(resnet18, in_channels=4, classes=2), trained for road segmentation on 4-band NAIP imagery (RGB + near-infrared) as a reference model. Small enough to be tractable, real enough to embarrass us if we got the numbers wrong.
+
+The PyTorch baseline on a single 512×512 NAIP patch, single CPU thread: 0.08 seconds, IoU 0.6374 vs. ground truth. Hold that number in your head — every subsequent attempt is implicitly being graded against it.
+
+The GDAL CLI already handles most of what a neural net needs at inference time: windowed reads from disk, padding, resampling, band math, writing the result back out as a Cloud Optimized GeoTIFF. It is missing, you know, the actual model. So the only real question is how unpleasant filling that gap is going to be.
+Attempt 1: pure GDAL CLI (“how slow can it possibly be”)
+
+The first version was deliberately silly. For every conv in your network you use gdal raster neighbors to materialize the receptive field, gdal raster calc to multiply-accumulate, then write the result to disk, and move on. Stride-2? Resample. Max-pool? Resample with --resampling=max. Skip connection? It’s just a gdal raster add once both inputs are reprojected onto the same grid. Softmax? Two gdal raster calc invocations and a divide.
+
+A ResNet-18 U-Net has ~70 convolutional/normalization layers once you fully unroll the encoder, decoder, and skips. Multiply by the number of output channels per layer (because the toolchain wants to think one band at a time) and you end up subprocess-spawning your way to the moon.
+
+The actual numbers, on a 16-CPU machine:
+Pipeline 	Wall time 	Subprocesses spawned
+PyTorch reference 	0.08 s 	—
+Pure gdal CLI baseline 	520 s 	~2185
+
+That’s a whopping 6,500× slowdown. Most of it is fork/exec overhead as every layer in the network pays the cost of spinning up a fresh process, opening N input GeoTIFFs, decoding tile headers, doing about ten floating-point operations per pixel, and writing the result back out to disk so the next subprocess can decode it again.
+
+Also, the output didn’t even match the PyTorch output — IoU 0.21 vs the PyTorch reference’s 0.64. Slow and incorrect: the worst quadrant.
+
+The clean way to debug this is to dump per-stage activations from both PyTorch and the GDAL pipeline and compare cosines layer-by-layer. (reference/profile_layers.py in the repo.) Two bugs showed up:
+
+    Padding. PyTorch zero-pads conv inputs. gdal raster neighbors edge-replicates. The 7×7 stem is the worst offender because it’s the widest kernel; the error then compounds through every residual skip in the encoder. Worst per-stage cosine: 0.29. Fix: zero-pad explicitly and crop after.
+    Stride-2 alignment. PyTorch’s stride-2 conv samples at (0, 0), (0, 2), …. GDAL’s nearest-neighbor downsampling lands on pixel centers — (2i+1, 2j+1) — i.e. off by one in every dimension at every stride-2 stage. ResNet-18 has five stride-2 stages, which means by the time you reach the bottleneck your features are shifted 32 pixels relative to where PyTorch puts them. Fix: sample at corner positions (same correction for max-pool and nearest upsample).
+
+After both fixes, the worst per-stage cosine jumped from 0.29 to 1.0000 and IoU matched PyTorch to within Float16 rounding (2.5e-3 max difference in P(road)). Lesson: half the value of a custom inference path is that the failures are actually inspectable.
+
+But hey, no Python!
+Attempt 2: VRTs (“what if we just lied about the I/O”)
+
+The obvious next move (aside from “why are you doing this, stop, go back to Python…”): don’t actually write intermediate rasters. GDAL’s Virtual Raster (VRT) format lets you lazily describe a raster as “this other raster, but transformed” in an XML format. Stack VRTs and you’ve got a lazy computation graph that only materializes pixels when someone reads the final output.
+
+So: one VRT per layer, chained, with gdal_translate at the end to actually pull pixels through the pipeline. Suddenly disk I/O is mostly gone and we’re spawning a process per layer rather than per channel.
+Pipeline 	Wall time 	Subprocesses
+PyTorch reference 	0.08 s 	—
+Pure gdal CLI baseline 	520 s 	~2185
+VRT per layer 	131 s 	31
+
+A 4× speedup. Real progress! Also: deeply cursed. The final pipeline is a VRT pointing at a VRT pointing at a VRT pointing at… you get it. Opening the top-level file in QGIS opens an entire forest of file descriptors. It is, structurally, zipping multiple zip files, which is a well-known cardinal sin of file formats.
+A nested-box diagram showing predict.vrt containing softmax.vrt containing decoder_out.vrt containing decoder_stage4.vrt containing decoder_stage3.vrt and so on down to encoder_layer4_block1.vrt with a note that there are 23 more turtles below. Annotations on the right warn about 31 open file descriptors, QGIS giving up, GDAL having no opinions on your life choices, the whole stack screaming in unison if anything breaks, and a single real GeoTIFF buried at the bottom.
+Fig. 1 — Attempt 2, drawn to scale (more/less).
+
+Also: 131 seconds is still ~1,600× slower than PyTorch on the same CPU. The fork/exec overhead is gone, but every layer still pays for GDAL warp setup and dtype gymnastics.
+Attempt 3: gdal-conv2d, a single small operator
+
+Once you’ve fought the previous two attempts you realize the issue: the GDAL CLI was never designed to be a tensor library. It was designed to compose raster operations, and conv2d-plus-batchnorm-plus-relu is just one raster operation if you squint. So we wrote that operation: gdal-conv2d, a small C++17 binary that takes a .bin weights file and an input raster, applies a fused conv+BN+activation (with the correct padding and stride alignment), and writes a GeoTIFF.
+
+Modes:
+
+    conv (with optional fused BN affine, ReLU, stride, padding)
+    scale, maxpool, upsample
+    add, concat, softmax
+
+All Float16, OpenMP-parallel over output channels, preserve CRS + geotransform from the first input. RPATH set so the tarball and conda install both resolve libgdal without LD_LIBRARY_PATH hacks. The whole binary is about 1,000 lines of C++ and links against libgdal — that’s the entire runtime.
+
+A separate small Python tool (gdal-unet export) does the offline work: walk the state dict, fold BN into preceding convs, write each layer’s kernels as Float16 .bin, and emit a predict_<arch>.sh (~135 lines) that calls gdal-conv2d once per layer. The Python is for building, not deploying. At deploy time it’s bash + one binary.
+
+The full deploy-time invocation:
+
+# one-time: export weights from a .pt checkpoint
+gdal-unet export unet-resnet18.pt --arch resnet18 -o weights/
+
+# every-time: predict
+./weights/predict_resnet18.sh weights/ scene.tif out_probs.tif
+
+That second line is what actually runs in production: a bash script handing a GeoTIFF to a C++ binary 135 times, with no Python in sight — secure, maintainable, totally sane.
+
+Because every gdal-conv2d call writes its output to disk as a georeferenced GeoTIFF, \$WORK/ ends up holding the entire interior of the network — ~50 files, one per layer, covering the input, the encoder feature maps, the bottleneck, the decoder stages, the raw logits, and the final road probability map. All of them open in QGIS. The bottleneck (l4b1.tif) is a 16×16×512 GeoTIFF — georeferenced, and therefore technically addressable in latitude/longitude.
+
+Since the activations are already georeferenced rasters, putting them on a map is an upload away. So we did — \$WORK/ from sample 1717, served as COGs from source.coop and overlaid on the corresponding NAIP scene. Pan around and flip between layers to see what the inside of a U-Net actually looks like over real ground:
+Fig. 2 — Live viewer of $WORK/ for sample 1717. The layer switcher flips between the input, encoder stages, bottleneck, decoder stages, raw logits, and the final road probability map.
+Pipeline 	Wall time 	Subprocesses 	IoU
+PyTorch reference 	0.08 s 	— 	0.6374
+Pure gdal CLI baseline 	520 s 	~2185 	0.6372
+VRT per layer 	131 s 	31 	0.6372
+predict_resnet18.sh (shipped) 	5.5 s 	~135 	0.6372
+
+5.5 seconds: ~70× slower than PyTorch on CPU, but ~95× faster than the pure-CLI version we started with. And — critically — the deployment story is now a tarball with one binary, a shell script, and a folder of .bin weight files: no interpreter, no pip, no environment.
+Is this a good idea? (No.)
+
+To be clear: if you have a GPU and a Python environment, python predict.py will smoke this for any model bigger than a toy. We are not beating PyTorch. We never were. The point was never to beat PyTorch — it was to find out whether the deployment surface can be reduced to “a tarball and a bash script,” and the answer turns out to be yes, with a footnote. The footnote is most of this post.
+
+Reasons to actually do it:
+
+    One static-ish binary. RPATH’d so libgdal resolves cleanly on Linux x86_64/arm64 and macOS arm64. (Windows skipped — needs MSVC + libomp dance.)
+    No Python at inference. The bash script is gdal-conv2d ... && gdal-conv2d ... && gdal-conv2d ... 135 times.
+    Plays nicely with existing GDAL pipelines: the input is a GeoTIFF, the output is a GeoTIFF, and every step in between is a GeoTIFF. Bring your own gdal_translate/gdalwarp/gdal raster ... invocations on either side; they don’t care that a U-Net happened in the middle.
+    It’s inspectable. Every intermediate is a real, georeferenced GeoTIFF you can open in QGIS. That’s not a feature PyTorch ships.
+
+Install
+
+If you really want this anyway, there are three ways to get the binary, in order of how much you trust us:
+
+# 1. conda from my personal channel (Linux x86_64 / arm64, macOS arm64)
+conda install -c isaaccorley -c conda-forge gdal-conv2d
+
+# 2. prebuilt tarball from the GitHub release
+#    https://github.com/isaaccorley/gdal-unet/releases
+
+# 3. build from source
+git clone https://github.com/isaaccorley/gdal-unet
+cmake -S gdal-unet/cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+
+The Python export tool (used once, offline, to turn a .pt checkpoint into the weights/ directory + predict_<arch>.sh):
+
+pip install 'gdal-unet @ git+https://github.com/isaaccorley/gdal-unet.git#subdirectory=export'
+
+The conda-forge submission (staged-recipes#33314) is open and waiting on an upstream staged-recipes infra issue. When it lands, conda install -c conda-forge gdal-conv2d will work directly without the -c isaaccorley channel.
+Citation
+
+@online{corley2026,
+  author = {Corley, Isaac and Robinson, Caleb},
+  title = {Running a {U-Net} {Inside} the {GDAL} {CLI} {(Because} {Why}
+    {Not)}},
+  date = {2026-06-10},
+  url = {https://geospatialml.com/posts/unet-in-gdal/},
+  langid = {en}
+}
+
+Look into gdal-conv2d source code in $HOME/dev/gdal.
+
+Now, implement an Opencl replacement (with an OpenMP fallback, maybe using efficient DEBIAN apt-based specific libraries?) to the 135x gdal-conv2d in a single loop, with the possibility to pre-ask the extraction of any layer back to the user so that it can be written on disk as a Geotiff (this is optional)  
+
+Once this is created, reconstruct here a better version of the gdal_unet, propose other improvements but keep C+OpenMP minimum and OpenCL when possible. 
+

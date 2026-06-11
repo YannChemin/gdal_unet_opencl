@@ -1,0 +1,79 @@
+digraph gdal_unet_infer {
+    rankdir=TB;
+    graph [fontname="monospace" fontsize=12 bgcolor="#f8f8f8" pad=0.4 splines=polyline];
+    node  [fontname="monospace" fontsize=10 style=filled shape=box height=0.35 width=1.6];
+    edge  [fontname="monospace" fontsize=9 color="#444444"];
+
+    // ── styles ──────────────────────────────────────────────────────────────
+    node [fillcolor="#dde8f5" color="#5577aa"];           // default: conv/op
+    subgraph cluster_io {
+        style=invis;
+        INPUT  [label="_INPUT\n(GeoTIFF)" fillcolor="#c8e6c9" color="#388e3c" shape=parallelogram];
+        OUTPUT [label="_OUTPUT\n(GeoTIFF)" fillcolor="#c8e6c9" color="#388e3c" shape=parallelogram];
+    }
+
+    // ── preprocessing ───────────────────────────────────────────────────────
+    pre [label="scale ÷255\npre" fillcolor="#fff3cd" color="#d48000"];
+
+    // ── encoder ─────────────────────────────────────────────────────────────
+    stem   [label="Conv 7×7 s2 p3\nBN+ReLU\nstem  [64,H/2,W/2]"];
+    mp     [label="MaxPool 3×3 s2 p1\nmp  [64,H/4,W/4]" fillcolor="#ede8f5" color="#7755aa"];
+    l1b0   [label="ResBlock (64)\nl1b0"];
+    l1b1   [label="ResBlock (64)\nl1b1"];
+    l2b0   [label="ResBlock (128) s2\nl2b0"];
+    l2b1   [label="ResBlock (128)\nl2b1"];
+    l3b0   [label="ResBlock (256) s2\nl3b0"];
+    l3b1   [label="ResBlock (256)\nl3b1"];
+    l4b0   [label="ResBlock (512) s2\nl4b0"];
+    l4b1   [label="ResBlock (512)\nl4b1  ← bottleneck" fillcolor="#f5dde8" color="#aa5577"];
+
+    // ── decoder ─────────────────────────────────────────────────────────────
+    subgraph cluster_dec {
+        label="Decoder  (5 blocks)" fontsize=11 style=dashed color="#888888";
+        d0up  [label="Upsample ×2" fillcolor="#fff3cd" color="#d48000"];
+        d0cat [label="Concat  [512+256]" fillcolor="#e8f5dd" color="#558820"];
+        d0    [label="Conv3×3+ReLU ×2\ndec0  [256,H/8,W/8]"];
+        d1up  [label="Upsample ×2" fillcolor="#fff3cd" color="#d48000"];
+        d1cat [label="Concat  [256+128]" fillcolor="#e8f5dd" color="#558820"];
+        d1    [label="Conv3×3+ReLU ×2\ndec1  [128,H/4,W/4]"];
+        d2up  [label="Upsample ×2" fillcolor="#fff3cd" color="#d48000"];
+        d2cat [label="Concat  [128+64]"  fillcolor="#e8f5dd" color="#558820"];
+        d2    [label="Conv3×3+ReLU ×2\ndec2  [64,H/2,W/2]"];
+        d3up  [label="Upsample ×2" fillcolor="#fff3cd" color="#d48000"];
+        d3cat [label="Concat  [64+64]"   fillcolor="#e8f5dd" color="#558820"];
+        d3    [label="Conv3×3+ReLU ×2\ndec3  [32,H,W]"];
+        d4up  [label="Upsample ×2" fillcolor="#fff3cd" color="#d48000"];
+        d4    [label="Conv3×3+ReLU ×2\ndec4  [16,2H,2W]"];
+    }
+
+    // ── head ────────────────────────────────────────────────────────────────
+    head    [label="Conv 1×1\nhead  [C_out,2H,2W]"];
+    softmax [label="Softmax (per-pixel)\nlogits → probs" fillcolor="#f5dde8" color="#aa5577"];
+
+    // ── backend note ─────────────────────────────────────────────────────────
+    backend [label="Backend\nOpenCL (GPU/PoCL)\nor OpenMP"
+             fillcolor="#fffbe6" color="#888800" shape=note fontsize=9];
+
+    // ── edges: main flow ────────────────────────────────────────────────────
+    INPUT  -> pre;
+    pre    -> stem -> mp -> l1b0 -> l1b1 -> l2b0 -> l2b1 -> l3b0 -> l3b1 -> l4b0 -> l4b1;
+    l4b1   -> d0up -> d0cat -> d0;
+    d0     -> d1up -> d1cat -> d1;
+    d1     -> d2up -> d2cat -> d2;
+    d2     -> d3up -> d3cat -> d3;
+    d3     -> d4up -> d4;
+    d4     -> head -> softmax -> OUTPUT;
+
+    // ── skip connections ────────────────────────────────────────────────────
+    l3b1 -> d0cat [label="skip" style=dashed color="#aa5577" constraint=false];
+    l2b1 -> d1cat [label="skip" style=dashed color="#aa5577" constraint=false];
+    l1b1 -> d2cat [label="skip" style=dashed color="#aa5577" constraint=false];
+    stem -> d3cat [label="skip" style=dashed color="#aa5577" constraint=false];
+
+    // ── optional dump arrows ─────────────────────────────────────────────────
+    dump [label="--dump layer=path.tif\n(optional GeoTIFF\nof any tensor)"
+          fillcolor="#e8f0ff" color="#3355aa" shape=note fontsize=9];
+    l4b1 -> dump [style=dotted color="#3355aa"];
+    l3b1 -> dump [style=dotted color="#3355aa" constraint=false];
+    d0   -> dump [style=dotted color="#3355aa" constraint=false];
+}
