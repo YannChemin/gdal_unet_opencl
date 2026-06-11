@@ -1,0 +1,203 @@
+Start testing: Jun 11 09:05 CEST
+----------------------------------------------------------
+1/5 Testing: test_ops_cpu
+1/5 Test: test_ops_cpu
+Command: "/home/yann/dev/gdal_unet/build/tests/test_ops_cpu"
+Directory: /home/yann/dev/gdal_unet/build/tests
+"test_ops_cpu" start time: Jun 11 09:05 CEST
+Output:
+----------------------------------------------------------
+
+=== scale ===
+
+=== conv 1x1 ===
+
+=== conv 3x3 sum kernel ===
+
+=== conv stride 2 ===
+
+=== conv relu activation ===
+
+=== conv relu6 activation ===
+
+=== conv multi-channel ===
+
+=== conv depthwise ===
+
+=== maxpool 2x2 stride 2 ===
+
+=== maxpool multi-channel independence ===
+
+=== maxpool with padding ===
+
+=== upsample ×2 nearest ===
+
+=== upsample ×3 multi-channel ===
+
+=== add two tensors ===
+
+=== add three tensors ===
+
+=== add with relu activation ===
+
+=== concat basic ===
+
+=== concat three tensors ===
+
+=== softmax equal logits ===
+
+=== softmax probabilities sum to 1 ===
+
+=== softmax numerical stability (large logits) ===
+
+=== softmax 2-class known values ===
+
+=== geotransform: conv stride scales pixel size ===
+
+=== geotransform: upsample shrinks pixel size ===
+
+=== f16 → f32 conversion ===
+
+363 passed, 0 failed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"test_ops_cpu" end time: Jun 11 09:05 CEST
+"test_ops_cpu" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/5 Testing: test_geotiff_io
+2/5 Test: test_geotiff_io
+Command: "/home/yann/dev/gdal_unet/build/tests/test_geotiff_io"
+Directory: /home/yann/dev/gdal_unet/build/tests
+"test_geotiff_io" start time: Jun 11 09:05 CEST
+Output:
+----------------------------------------------------------
+
+=== GeoTIFF roundtrip 4-band 8×8 ===
+
+=== GeoTIFF roundtrip geotransform ===
+
+=== GeoTIFF roundtrip single-band 16×16 ===
+
+=== GeoTIFF roundtrip with DEFLATE compression ===
+
+2573 passed, 0 failed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"test_geotiff_io" end time: Jun 11 09:05 CEST
+"test_geotiff_io" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/5 Testing: test_graph_load
+3/5 Test: test_graph_load
+Command: "/home/yann/dev/gdal_unet/build/tests/test_graph_load"
+Directory: /home/yann/dev/gdal_unet/build/tests
+"test_graph_load" start time: Jun 11 09:05 CEST
+Output:
+----------------------------------------------------------
+
+=== graph: scale op ===
+
+=== graph: maxpool op ===
+
+=== graph: upsample op ===
+
+=== graph: add op with activation ===
+
+=== graph: concat op ===
+
+=== graph: reference counting ===
+
+=== graph: conv activation strings ===
+
+=== graph: fixtures/tiny_graph.json ===
+
+43 passed, 0 failed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"test_graph_load" end time: Jun 11 09:05 CEST
+"test_graph_load" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/5 Testing: test_ops_ocl
+4/5 Test: test_ops_ocl
+Command: "/home/yann/dev/gdal_unet/build/tests/test_ops_ocl"
+Directory: /home/yann/dev/gdal_unet/build/tests
+"test_ops_ocl" start time: Jun 11 09:05 CEST
+Output:
+----------------------------------------------------------
+[OCL] using device: cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz
+
+=== OCL scale ===
+
+=== OCL conv 1x1 ===
+
+=== OCL conv 3x3 stride 1 pad 1 ===
+
+=== OCL depthwise conv ===
+
+=== OCL maxpool 3x3 stride 2 pad 1 ===
+
+=== OCL upsample ×2 ===
+
+=== OCL add with relu ===
+
+=== OCL concat (host-side, exact) ===
+
+=== OCL softmax ===
+
+36 passed, 0 failed
+<end of output>
+Test time =   0.12 sec
+----------------------------------------------------------
+Test Passed.
+"test_ops_ocl" end time: Jun 11 09:05 CEST
+"test_ops_ocl" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/5 Testing: test_e2e
+5/5 Test: test_e2e
+Command: "/home/yann/dev/gdal_unet/tests/test_e2e.sh" "/home/yann/dev/gdal_unet/build/gdal-unet-infer" "/home/yann/dev/gdal_unet/tests/fixtures"
+Directory: /home/yann/dev/gdal_unet/build/tests
+"test_e2e" start time: Jun 11 09:05 CEST
+Output:
+----------------------------------------------------------
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+=== test_e2e ===
+  PASS: binary exits 0
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+  dims OK
+  PASS: output dimensions correct
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+  PASS: softmax sums to 1.0
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+  PASS: all probabilities in [0,1]
+  PASS: --dump created file
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+  PASS: --dump values correct (scale × 0.01)
+/usr/lib/python3/dist-packages/osgeo/gdal.py:311: FutureWarning: Neither gdal.UseExceptions() nor gdal.DontUseExceptions() has been explicitly called. In GDAL 4.0, exceptions will be enabled by default.
+  warnings.warn(
+  PASS: geotransform propagated
+  NOTE: OpenCL CPU path not available (PoCL missing?)
+
+7 passed, 0 failed
+<end of output>
+Test time =   0.75 sec
+----------------------------------------------------------
+Test Passed.
+"test_e2e" end time: Jun 11 09:05 CEST
+"test_e2e" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Jun 11 09:05 CEST

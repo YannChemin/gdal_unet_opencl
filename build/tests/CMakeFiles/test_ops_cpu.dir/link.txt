@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_ops_cpu.dir/link.d CMakeFiles/test_ops_cpu.dir/test_ops_cpu.cpp.o -o test_ops_cpu  /usr/lib/x86_64-linux-gnu/libgdal.so /usr/lib/gcc/x86_64-linux-gnu/14/libgomp.so /usr/lib/x86_64-linux-gnu/libpthread.a

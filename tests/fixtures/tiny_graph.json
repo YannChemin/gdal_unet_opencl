@@ -1,0 +1,18 @@
+{
+  "arch": "test",
+  "input": "_INPUT",
+  "output": "_OUTPUT",
+  "ops": [
+    {
+      "id": "scaled",
+      "op": "scale",
+      "in": ["_INPUT"],
+      "scale": 0.01
+    },
+    {
+      "id": "_OUTPUT",
+      "op": "softmax",
+      "in": ["scaled"]
+    }
+  ]
+}

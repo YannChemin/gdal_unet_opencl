@@ -1,0 +1,6 @@
+test_ops_cpu 2 0.0183805
+test_geotiff_io 2 0.0202957
+test_graph_load 2 0.01844
+test_ops_ocl 2 0.0600766
+test_e2e 1 0.745034
+---
